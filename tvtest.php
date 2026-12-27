@@ -6,9 +6,13 @@ header('Content-Type: application/json; charset=utf-8');
 
 $SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
 
-function grab($url, $hdr = [], $range = null) {
+function grab($url, $hdr = [], $range = null, $body = null) {
   $ch = curl_init($url);
   if ($range) $hdr[] = 'Range: bytes=' . $range;
+  if ($body !== null) {
+    curl_setopt($ch, CURLOPT_POST, true);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+  }
   curl_setopt_array($ch, [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_FOLLOWLOCATION => true,
@@ -44,6 +48,7 @@ $out['ip'] = trim(@file_get_contents('https://api.ipify.org') ?: '?');
 $AU = ['User-Agent: ' . $SAFARI];
 $home = grab('https://animeunity.cv/', $AU);
 $out['au_home'] = brief($home);
+$out['au_home']['cf'] = stripos($home['body'], 'cloudflare') !== false || stripos($home['body'], 'Just a moment') !== false || stripos($home['body'], 'Attention Required') !== false;
 
 $ep = grab('https://animeunity.cv/anime/8206-tohai-ura-rate-mahjong-tohai-roku/113072', $AU);
 $out['au_episode'] = brief($ep);
@@ -95,8 +100,7 @@ $hdr = [
   'X-Youtube-Client-Version: 1.02',
 ];
 if ($visitor) $hdr[] = 'X-Goog-Visitor-Id: ' . $visitor;
-$p = grab('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', $hdr, null);
-$p['body'] = $p['body'];
+$p = grab('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', $hdr, null, $pl);
 $j = json_decode($p['body'], true);
 $st = $j['playabilityStatus']['status'] ?? ('http' . $p['code']);
 $hls = !empty($j['streamingData']['hlsManifestUrl']);
