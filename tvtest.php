@@ -120,4 +120,34 @@ if ($hls) {
   }
 }
 
+// ---------- YOUTUBE con token OAuth (usato solo qui, mai salvato) ----------
+$in = json_decode(file_get_contents('php://input'), true);
+$tok = is_array($in) && !empty($in['t']) ? $in['t'] : '';
+if ($tok) {
+  $hdr2 = $hdr;
+  $hdr2[] = 'Authorization: Bearer ' . $tok;
+  $pa = grab('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', $hdr2, null, $pl);
+  $ja = json_decode($pa['body'], true);
+  $sta = $ja['playabilityStatus']['status'] ?? ('http' . $pa['code']);
+  $hlsa = !empty($ja['streamingData']['hlsManifestUrl']);
+  $out['yt_auth_player'] = ['status' => $sta, 'reason' => substr($ja['playabilityStatus']['reason'] ?? '', 0, 140), 'hls' => $hlsa];
+  if ($hlsa) {
+    $ma = grab($ja['streamingData']['hlsManifestUrl'], ['User-Agent: ' . $SAFARI]);
+    $out['yt_auth_master'] = brief($ma, 120);
+    if (preg_match('#(https://[^\s"]+?/manifest\.m3u8\?[^\s"]+)#', $ma['body'], $m6)) {
+      $va = grab($m6[1], ['User-Agent: ' . $SAFARI]);
+      $out['yt_auth_variant'] = brief($va, 0);
+      if (preg_match('#(https://[^\s"]+?)\r?\n#', $va['body'], $m7) && str_starts_with($m7[1], 'http')) {
+        $sa = grab($m7[1], ['User-Agent: ' . $SAFARI], '0-300000');
+        $out['yt_auth_segment'] = brief($sa, 0);
+      }
+    }
+  }
+  // riprova anche AnimeUnity: non c'entra, ma se il token Google passa, testiamo la ricerca
+  $out['ip_used'] = $out['ip'];
+  echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+  exit;
+}
+
 echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
