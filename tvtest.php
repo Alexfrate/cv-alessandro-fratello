@@ -66,7 +66,6 @@ if ($emb) {
     $u = $pl; if (strpos($u, 'h=1') === false) $u .= (strpos($u, '?') === false ? '?' : '&') . 'h=1';
     $p = grab($u, ['User-Agent: ' . $SAFARI, 'Referer: https://vixcloud.cc/', 'Origin: https://vixcloud.cc']);
     $out['au_m3u8'] = brief($p, 200);
-    // mp4 diretto (downloadUrl)
     if (preg_match("#window\.downloadUrl\s*=\s*'([^']+)'#", $e['body'], $m3)) {
       $d = grab($m3[1], ['User-Agent: ' . $SAFARI, 'Referer: https://vixcloud.cc/'], '0-200000');
       $out['au_mp4'] = brief($d, 0);
@@ -76,14 +75,30 @@ if ($emb) {
   $out['au_embed'] = 'embedUrl non trovata nella pagina episodio';
 }
 
-// ---------- YOUTUBE ----------
-$watch = grab('https://www.youtube.com/watch?v=yGKMvHVnj_A', ['User-Agent: ' . $SAFARI]);
+// ---------- YOUTUBE (come il server del Mac: consenso + cookie + visitor) ----------
+$cookies = [];
+$ch = curl_init('https://www.youtube.com/watch?v=jNQXAC9IVRw');
+curl_setopt_array($ch, [
+  CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_TIMEOUT => 25,
+  CURLOPT_SSL_VERIFYPEER => false,
+  CURLOPT_SSL_VERIFYHOST => 0,
+  CURLOPT_HTTPHEADER => ['User-Agent: ' . $SAFARI, 'Accept-Language: en-US,en;q=0.5', 'Cookie: CONSENT=YES+cb.20240101-00-p0.en+FX+100'],
+  CURLOPT_HEADERFUNCTION => function ($c, $line) use (&$cookies) {
+    if (stripos($line, 'set-cookie:') === 0) {
+      $cookies[] = explode(';', trim(substr($line, 11)))[0];
+    }
+    return strlen($line);
+  },
+]);
+$html = (string)curl_exec($ch);
+curl_close($ch);
+$cookieHdr = implode('; ', $cookies);
 $visitor = '';
-if (preg_match('/"VISITOR_DATA":"([A-Za-z0-9_\-]+)/', $watch['body'], $mv)) $visitor = $mv[1];
-elseif (preg_match('/visitorData=([A-Za-z0-9_\-]+)/', $watch['body'], $mv)) $visitor = $mv[1];
-$out['yt_watch'] = ['code' => $watch['code'], 'len' => $watch['len'], 'visitor' => substr($visitor, 0, 20)];
+if (preg_match('/"VISITOR_DATA"\s*:\s*"([^"]{20,})"/', $html, $mv)) $visitor = str_replace('\\u003d', '=', $mv[1]);
+$out['yt_session'] = ['html_len' => strlen($html), 'cookies' => count($cookies), 'visitor' => substr($visitor, 0, 20)];
 
-$pl = json_encode([
+$plBody = json_encode([
   'context' => ['client' => [
     'clientName' => 'VISIONOS', 'clientVersion' => '1.02',
     'osName' => 'visionOS', 'osVersion' => '1.3',
@@ -91,6 +106,9 @@ $pl = json_encode([
     'userAgent' => $SAFARI, 'hl' => 'it', 'gl' => 'IT',
   ]],
   'videoId' => 'yGKMvHVnj_A',
+  'playbackContext' => ['contentPlaybackContext' => ['html5Preference' => 'HTML5_PREF_WANTS']],
+  'contentCheckOk' => true,
+  'racyCheckOk' => true,
 ]);
 $hdr = [
   'Content-Type: application/json',
@@ -100,7 +118,8 @@ $hdr = [
   'X-Youtube-Client-Version: 1.02',
 ];
 if ($visitor) $hdr[] = 'X-Goog-Visitor-Id: ' . $visitor;
-$p = grab('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', $hdr, null, $pl);
+if ($cookieHdr) $hdr[] = 'Cookie: ' . $cookieHdr;
+$p = grab('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', $hdr, null, $plBody);
 $j = json_decode($p['body'], true);
 $st = $j['playabilityStatus']['status'] ?? ('http' . $p['code']);
 $hls = !empty($j['streamingData']['hlsManifestUrl']);
@@ -113,20 +132,27 @@ if ($hls) {
   if (preg_match('#(https://[^\s"]+?/manifest\.m3u8\?[^\s"]+)#', $master['body'], $m4)) {
     $v = grab($m4[1], ['User-Agent: ' . $SAFARI]);
     $out['yt_variant'] = brief($v, 0);
-    if (preg_match('#(https://[^\s"]+?)\r?\n#', $v['body'], $m5) && str_starts_with($m5[1], 'http')) {
+    if (preg_match('#(https://[^\s"]+?)\r?\n#', $v['body'], $m5) && strpos($m5[1], 'http') === 0) {
       $s = grab($m5[1], ['User-Agent: ' . $SAFARI], '0-300000');
       $out['yt_segment'] = brief($s, 0);
     }
   }
 }
 
-// ---------- YOUTUBE con token OAuth (usato solo qui, mai salvato) ----------
+// ---------- fallback: player con token OAuth (usato solo qui, mai salvato) ----------
 $in = json_decode(file_get_contents('php://input'), true);
 $tok = is_array($in) && !empty($in['t']) ? $in['t'] : '';
-if ($tok) {
-  $hdr2 = $hdr;
-  $hdr2[] = 'Authorization: Bearer ' . $tok;
-  $pa = grab('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', $hdr2, null, $pl);
+if ($tok && !$hls) {
+  $hdr2 = [
+    'Content-Type: application/json',
+    'User-Agent: ' . $SAFARI,
+    'Origin: https://www.youtube.com',
+    'X-Youtube-Client-Name: 101',
+    'X-Youtube-Client-Version: 1.02',
+    'Authorization: Bearer ' . $tok,
+  ];
+  if ($cookieHdr) $hdr2[] = 'Cookie: ' . $cookieHdr;
+  $pa = grab('https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', $hdr2, null, $plBody);
   $ja = json_decode($pa['body'], true);
   $sta = $ja['playabilityStatus']['status'] ?? ('http' . $pa['code']);
   $hlsa = !empty($ja['streamingData']['hlsManifestUrl']);
@@ -137,17 +163,12 @@ if ($tok) {
     if (preg_match('#(https://[^\s"]+?/manifest\.m3u8\?[^\s"]+)#', $ma['body'], $m6)) {
       $va = grab($m6[1], ['User-Agent: ' . $SAFARI]);
       $out['yt_auth_variant'] = brief($va, 0);
-      if (preg_match('#(https://[^\s"]+?)\r?\n#', $va['body'], $m7) && str_starts_with($m7[1], 'http')) {
+      if (preg_match('#(https://[^\s"]+?)\r?\n#', $va['body'], $m7) && strpos($m7[1], 'http') === 0) {
         $sa = grab($m7[1], ['User-Agent: ' . $SAFARI], '0-300000');
         $out['yt_auth_segment'] = brief($sa, 0);
       }
     }
   }
-  // riprova anche AnimeUnity: non c'entra, ma se il token Google passa, testiamo la ricerca
-  $out['ip_used'] = $out['ip'];
-  echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-  exit;
 }
 
 echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-
